@@ -627,6 +627,44 @@ function extractImageFromText(text: string): string | null {
   return null;
 }
 
+export async function fetchRelayModels(
+  apiBase: string,
+  apiKey: string,
+  corsProxyUrl?: string
+): Promise<string[]> {
+  const base = normalizeBaseUrl(apiBase);
+  if (!base || !apiKey.trim()) {
+    throw new Error('请先填写 API Base 和 API Key');
+  }
+  const res = await relayFetch(
+    `${base}/models`,
+    {
+      headers: { Authorization: `Bearer ${apiKey.trim()}` },
+    },
+    corsProxyUrl
+  );
+  if (!res.ok) {
+    throw new Error(`拉取模型列表失败 (${res.status})`);
+  }
+  const json = (await res.json()) as { data?: Array<{ id?: string }> };
+  const ids = (json.data ?? [])
+    .map((m) => m.id?.trim() || '')
+    .filter(Boolean);
+
+  // Rank image-capable models first so user finds try-on models immediately
+  const isImageLike = (id: string) =>
+    /image|banana|flux|dall|ideogram|seedream|kolors|imagen|kontext|recraft|midjourney|mj|vton|wanx|qwen-image/i.test(
+      id
+    );
+
+  return Array.from(new Set(ids)).sort((a, b) => {
+    const ai = isImageLike(a) ? 0 : 1;
+    const bi = isImageLike(b) ? 0 : 1;
+    if (ai !== bi) return ai - bi;
+    return a.localeCompare(b);
+  });
+}
+
 export async function testRelayConnection(
   apiBase: string,
   apiKey: string,

@@ -132,6 +132,8 @@ export interface WardrobeWorkspaceData {
   garments: GarmentItem[];
   outfits: OutfitRecord[];
   mannequin: MannequinProfile;
+  /** Local cache mapping outfit+mannequin+scene signature -> generated image URL */
+  tryOnCache?: Record<string, string>;
   updatedAt: string;
 }
 

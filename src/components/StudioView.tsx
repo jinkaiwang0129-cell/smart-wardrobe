@@ -37,6 +37,7 @@ import {
   getActiveCustomPhoto,
   getActiveMannequinImageUrl,
   getMannequinGeometry,
+  getNormalizedBodyParams,
 } from '../services/mannequinSvg';
 import { MannequinControlPanel } from './MannequinControlPanel';
 import {
@@ -56,9 +57,11 @@ interface StudioViewProps {
   garments: GarmentItem[];
   mannequin: MannequinProfile;
   settings: AppSettings;
+  tryOnCache: Record<string, string>;
   pendingGarment?: GarmentItem | null;
   onConsumePendingGarment: () => void;
   onUpdateMannequin: (patch: Partial<MannequinProfile>) => void;
+  onCacheTryOn: (comboKey: string, imageUrl: string) => void;
   onSaveOutfit: (outfit: OutfitRecord) => void;
   onPromoteTempToWardrobe: (temp: TempTryOnItem) => void;
   onToast: (msg: string) => void;
@@ -70,9 +73,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
   garments,
   mannequin,
   settings,
+  tryOnCache,
   pendingGarment,
   onConsumePendingGarment,
   onUpdateMannequin,
+  onCacheTryOn,
   onSaveOutfit,
   onPromoteTempToWardrobe,
   onToast,
@@ -80,17 +85,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const tempBuyRef = useRef<HTMLInputElement>(null);
 
   const [displayMode, setDisplayMode] = useState<'mannequin' | 'flatlay'>('mannequin');
+  // Start with a clean empty mannequin on first open (no pre-dressed outfit)
   const [selectedBySlot, setSelectedBySlot] = useState<Partial<Record<GarmentCategory, string>>>(
-    () => {
-      const init: Partial<Record<GarmentCategory, string>> = {};
-      const outer = garments.find((g) => g.category === 'outer');
-      const bottom = garments.find((g) => g.category === 'bottom');
-      const shoes = garments.find((g) => g.category === 'shoes');
-      if (outer) init.outer = outer.id;
-      if (bottom) init.bottom = bottom.id;
-      if (shoes) init.shoes = shoes.id;
-      return init;
-    }
+    {}
   );
   const [tempItems, setTempItems] = useState<TempTryOnItem[]>([]);
   const [selectedTempCategory, setSelectedTempCategory] = useState<GarmentCategory>('outer');
@@ -175,7 +172,24 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const mannequinSrc = useMemo(() => getActiveMannequinImageUrl(mannequin), [mannequin]);
   const activePhoto = useMemo(() => getActiveCustomPhoto(mannequin), [mannequin]);
   const propSummary = useMemo(() => describeMannequinProportions(mannequin), [mannequin]);
+  const bodyParams = useMemo(() => getNormalizedBodyParams(mannequin), [mannequin]);
   const geom = useMemo(() => getMannequinGeometry(mannequin), [mannequin]);
+
+  // Unique cache fingerprint for the current outfit + mannequin + pose + background
+  const comboKey = useMemo(() => {
+    if (activeSlots.length === 0) return '';
+    const itemSig = activeSlots
+      .map((s) => `${s.category}:${s.id}`)
+      .sort()
+      .join('|');
+    const modelSig =
+      mannequin.useCustomPhoto && activePhoto
+        ? `photo:${activePhoto.id}`
+        : `${mannequin.gender}:${bodyParams.heightCm}:${bodyParams.weightRatio}:${bodyParams.legRatio}:${bodyParams.shoulderRatio}`;
+    return `${modelSig}::${poseId}::${bgId}::${itemSig}`;
+  }, [activeSlots, mannequin.useCustomPhoto, mannequin.gender, activePhoto, bodyParams, poseId, bgId]);
+
+  const cachedAiUrl = comboKey ? tryOnCache[comboKey] || '' : '';
 
   const toggleWearGarment = (item: GarmentItem) => {
     setAiResultUrl('');
@@ -221,13 +235,22 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   };
 
-  const handleRunAiTryOn = async () => {
+  const handleRunAiTryOn = async (forceRegenerate = false) => {
     if (activeSlots.length === 0) {
       onToast('请先选择至少一件单品');
       return;
     }
+
+    // Smart cache: if this exact combo was already generated and user isn't explicitly regenerating,
+    // display the cached render instantly with 0 API calls!
+    if (!forceRegenerate && !aiResultUrl && cachedAiUrl) {
+      setAiResultUrl(cachedAiUrl);
+      onToast('已秒出这套衣服的已生成图（未消耗生图额度，不满意可再点「重新生成」）');
+      return;
+    }
+
     try {
-      setAiStatus('正在渲染高清试穿大片...');
+      setAiStatus(forceRegenerate ? '正在重新生成新的试穿效果...' : '正在渲染高清试穿大片...');
       const generated = await generateAiTryOn({
         settings,
         mannequin,
@@ -237,7 +260,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
         onStatus: (msg) => setAiStatus(msg),
       });
       setAiResultUrl(generated);
-      onToast('AI 试穿已完成');
+      if (comboKey) {
+        onCacheTryOn(comboKey, generated);
+      }
+      onToast(forceRegenerate ? '已重新生成试穿图并更新缓存' : 'AI 试穿已完成并自动缓存');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'AI 试穿失败');
     } finally {
@@ -335,7 +361,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto pb-28">
+    <div className="h-full overflow-y-auto pb-32">
       {/* Hidden File Inputs */}
       <input
         ref={tempBuyRef}
@@ -397,10 +423,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
       {/* ===================== FULL-BLEED EDITORIAL STAGE ===================== */}
       <div className="px-4">
         <div
-          className="relative rounded-[28px] overflow-hidden studio-stage-shadow border border-[#e3dfd6]"
+          className="relative rounded-[28px] overflow-hidden studio-stage-shadow border border-[#e3dfd6] h-[352px] sm:h-[396px]"
           style={{
             background: currentBg.cssBg,
-            height: '412px',
           }}
         >
           {/* Top Overlay Actions (Ultra-minimal!) */}
@@ -522,15 +547,21 @@ export const StudioView: React.FC<StudioViewProps> = ({
             <button
               type="button"
               disabled={Boolean(aiStatus) || activeSlots.length === 0}
-              onClick={handleRunAiTryOn}
+              onClick={() => void handleRunAiTryOn(Boolean(aiResultUrl))}
               className="px-4 py-2.5 rounded-full bg-[#141413] text-[#f7f6f2] text-xs font-bold inline-flex items-center gap-1.5 shadow-lg disabled:opacity-45 active:scale-95 transition whitespace-nowrap shrink-0"
             >
               {aiStatus ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : aiResultUrl ? (
+                <RotateCcw className="w-3.5 h-3.5" />
               ) : (
                 <Wand2 className="w-3.5 h-3.5" />
               )}
-              AI 上身试穿
+              {aiResultUrl
+                ? '重新生成'
+                : cachedAiUrl
+                  ? '查看已生成'
+                  : 'AI 上身试穿'}
             </button>
           </div>
 
@@ -841,13 +872,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
               type="button"
               onClick={() => {
                 setSceneSheetOpen(false);
-                void handleRunAiTryOn();
+                void handleRunAiTryOn(false);
               }}
               disabled={activeSlots.length === 0}
               className="w-full py-3.5 rounded-2xl bg-[#141413] text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-40"
             >
               <Wand2 className="w-4 h-4" />
-              立刻按此场景 AI 试穿
+              {cachedAiUrl ? '查看此场景已生成图' : '立刻按此场景 AI 试穿'}
             </button>
           </div>
         </div>

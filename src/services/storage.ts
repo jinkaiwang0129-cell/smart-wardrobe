@@ -68,6 +68,10 @@ export async function loadWorkspace(): Promise<WardrobeWorkspaceData> {
             garments: result.garments,
             outfits: Array.isArray(result.outfits) ? result.outfits : [],
             mannequin: rawMannequin,
+            tryOnCache:
+              result.tryOnCache && typeof result.tryOnCache === 'object'
+                ? result.tryOnCache
+                : {},
             updatedAt: result.updatedAt ?? new Date().toISOString(),
           });
         } else {

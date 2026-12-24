@@ -163,6 +163,8 @@ export async function pushWorkspaceToCloud(
       customPhotoUrl,
       customPhotos,
     },
+    // Exclude ephemeral local try-on cache from cloud JSON to keep sync lean & fast
+    tryOnCache: undefined,
     updatedAt: new Date().toISOString(),
   };
 

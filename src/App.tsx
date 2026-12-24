@@ -151,6 +151,23 @@ export function App() {
     [showToast]
   );
 
+  const handleCacheTryOn = useCallback((comboKey: string, imageUrl: string) => {
+    setWorkspace((prev) => {
+      const existing = { ...(prev.tryOnCache ?? {}) };
+      delete existing[comboKey];
+      const entries = Object.entries(existing);
+      // Keep the most recent 40 cached combinations so local storage stays light
+      const trimmed = entries.slice(Math.max(0, entries.length - 39));
+      const nextCache: Record<string, string> = {};
+      for (const [k, v] of trimmed) nextCache[k] = v;
+      nextCache[comboKey] = imageUrl;
+      return {
+        ...prev,
+        tryOnCache: nextCache,
+      };
+    });
+  }, []);
+
   const handleWearToday = useCallback(
     (outfitId: string) => {
       const today = new Date().toISOString().slice(0, 10);
@@ -256,19 +273,22 @@ export function App() {
             />
           )}
 
-          {activeTab === 'studio' && (
+          {/* Keep StudioView mounted across tab switches so generated try-on images and selections persist! */}
+          <div className={activeTab === 'studio' ? 'h-full' : 'hidden'}>
             <StudioView
               garments={workspace.garments}
               mannequin={workspace.mannequin}
               settings={settings}
+              tryOnCache={workspace.tryOnCache ?? {}}
               pendingGarment={pendingStudioGarment}
               onConsumePendingGarment={() => setPendingStudioGarment(null)}
               onUpdateMannequin={handleUpdateMannequin}
+              onCacheTryOn={handleCacheTryOn}
               onSaveOutfit={handleSaveOutfit}
               onPromoteTempToWardrobe={handlePromoteTempToWardrobe}
               onToast={showToast}
             />
-          )}
+          </div>
 
           {activeTab === 'outfits' && (
             <OutfitsView

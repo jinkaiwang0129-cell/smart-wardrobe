@@ -27,7 +27,7 @@ import {
   type TryOnProtocol,
   type WardrobeWorkspaceData,
 } from '../types';
-import { testRelayConnection } from '../services/aiService';
+import { fetchRelayModels, testRelayConnection } from '../services/aiService';
 import {
   getCurrentUser,
   isSupabaseConfigured,
@@ -65,6 +65,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToast,
 }) => {
   const [testingRelay, setTestingRelay] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [modelFilter, setModelFilter] = useState('');
   const [testingDeepSeek, setTestingDeepSeek] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [showSql, setShowSql] = useState(false);
@@ -91,6 +94,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
     setTestingRelay(false);
     onToast(res.message);
+  };
+
+  const handleFetchRelayModels = async () => {
+    setLoadingModels(true);
+    try {
+      const list = await fetchRelayModels(
+        settings.tryOnApiBase,
+        settings.tryOnApiKey,
+        settings.corsProxyUrl
+      );
+      setFetchedModels(list);
+      onToast(`已从当前中转站拉取 ${list.length} 个可用模型（生图模型已排最前）`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '拉取模型列表失败');
+    } finally {
+      setLoadingModels(false);
+    }
   };
 
   const handleTestDeepSeek = async () => {
@@ -260,9 +280,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div>
-            <label className="text-[11px] font-semibold text-[#8c8980] block mb-1.5">
-              推荐模型（均为 ¥0.03/张）
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="text-[11px] font-semibold text-[#8c8980]">
+                模型选择（可点选、拉取站点列表或手填任意名）
+              </label>
+              <button
+                type="button"
+                disabled={loadingModels}
+                onClick={handleFetchRelayModels}
+                className="px-2.5 py-0.5 rounded-full bg-[#f0eee8] text-[10px] font-bold text-[#141413] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                {loadingModels && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
+                拉取站点模型
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {PRESET_TRYON_MODELS.map((m) => (
                 <button
@@ -279,11 +310,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               ))}
             </div>
+            {fetchedModels.length > 0 && (
+              <div className="mb-2 p-2.5 rounded-xl bg-[#f7f6f2] border border-[#e7e4dc] space-y-2">
+                <input
+                  type="text"
+                  value={modelFilter}
+                  onChange={(e) => setModelFilter(e.target.value)}
+                  placeholder={`在 ${fetchedModels.length} 个站点模型中筛选（如 image / banana / flux）...`}
+                  className="w-full px-2.5 py-1.5 text-[11px] bg-white rounded-lg border border-[#e5e2d9] focus:outline-none focus:border-[#141413]"
+                />
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {fetchedModels
+                    .filter((id) =>
+                      !modelFilter.trim()
+                        ? true
+                        : id.toLowerCase().includes(modelFilter.trim().toLowerCase())
+                    )
+                    .slice(0, 40)
+                    .map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ tryOnModel: id });
+                          onToast(`已切换模型：${id}`);
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-medium border whitespace-nowrap ${
+                          settings.tryOnModel === id
+                            ? 'bg-[#141413] text-white border-[#141413]'
+                            : 'bg-white text-[#5e5c56] border-[#e5e2d9]'
+                        }`}
+                      >
+                        {id}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
             <input
               type="text"
               value={settings.tryOnModel}
               onChange={(e) => onUpdateSettings({ tryOnModel: e.target.value })}
-              placeholder="或手动填其他模型名"
+              placeholder="换任何中转站时，直接在此手填或上方点选模型名即可"
               className="w-full px-3.5 py-2 text-xs bg-[#faf9f6] rounded-xl border border-[#e7e4dc] focus:outline-none focus:border-[#141413]"
             />
           </div>
